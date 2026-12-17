@@ -8,81 +8,115 @@ import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.NotNull;
 
 import java.time.Instant;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class RPC {
     private static final Activity ACTIVITY = new Activity();
-    private static final Minecraft minecraft = Minecraft.getInstance();
+    private static final System.Logger LOG = System.getLogger("Discord-RPC");
+    private static final AtomicBoolean STARTED = new AtomicBoolean();
+    private static volatile boolean running = true;
+
+    /** Your Discord application ID, from https://discord.com/developers/applications */
+    private static final long CLIENT_ID = 0L;
+    private static final long UPDATE_INTERVAL_MS = 2000;
+    private static final long RETRY_DELAY_MS = 10_000;
 
     private static String lastDetails = "";
     private static String lastState = "";
     private static String lastPlayerName = "";
 
     private static boolean isInMainMenu() {
-        return minecraft.level == null;
+        return Minecraft.getInstance().level == null;
     }
 
     private static boolean isOnMultiplayerServer() {
-        return minecraft.level != null && !minecraft.isSingleplayer();
+        return Minecraft.getInstance().level != null && !Minecraft.getInstance().isSingleplayer();
+    }
+
+    public static void stop() {
+        running = false;
     }
 
     public static void start() {
-        new Thread(() -> {
+        if (!STARTED.compareAndSet(false, true)) return;
+        running = true;
+
+        Thread thread = new Thread(() -> {
             final CreateParams params = new CreateParams();
-            params.setClientID(OH_NO_A_CLIENT_IDL);
+            params.setClientID(CLIENT_ID);
             params.setFlags(CreateParams.Flags.NO_REQUIRE_DISCORD);
 
             ACTIVITY.timestamps().setStart(Instant.now());
             ACTIVITY.assets().setLargeText("A Cool Hover Text for my Large Image");
             ACTIVITY.assets().setLargeImage("large");
 
-            try (final Core core = new Core(params)) {
-                while (true) {
-                    String details;
-                    if (isInMainMenu()) {
-                        details = "In Main Menu";
-                    } else if (isOnMultiplayerServer()) {
-                        details = "In Multiplayer";
-                    } else {
-                        details = "In Singleplayer";
-                    }
+            while (running) {
+                try (final Core core = new Core(params)) {
+                    lastDetails = "";
+                    lastState = "";
+                    lastPlayerName = "";
 
-                    String state = "with A cool Client";
-                    String playerName = minecraft.getGameProfile() != null ?
-                            minecraft.getGameProfile().name() : "Minecraft-Player";
-
-                    boolean needsUpdate = !details.equals(lastDetails) ||
-                            !state.equals(lastState) ||
-                            !playerName.equals(lastPlayerName);
-
-                    if (needsUpdate) {
-                        ACTIVITY.setDetails(details);
-                        ACTIVITY.setState(state);
-
-                        if (!playerName.equals(lastPlayerName)) {
-                            updatePlayerHead();
-                            ACTIVITY.assets().setSmallText(playerName);
+                    while (running) {
+                        String details;
+                        if (isInMainMenu()) {
+                            details = "In Main Menu";
+                        } else if (isOnMultiplayerServer()) {
+                            details = "In Multiplayer";
+                        } else {
+                            details = "In Singleplayer";
                         }
 
-                        core.activityManager().updateActivity(ACTIVITY);
+                        String state = "with A cool Client";
+                        String playerName = Minecraft.getInstance().getGameProfile() != null ?
+                                Minecraft.getInstance().getGameProfile().name() : "Minecraft-Player";
 
-                        lastDetails = details;
-                        lastState = state;
-                        lastPlayerName = playerName;
+                        boolean needsUpdate = !details.equals(lastDetails) ||
+                                !state.equals(lastState) ||
+                                !playerName.equals(lastPlayerName);
+
+                        if (needsUpdate) {
+                            ACTIVITY.setDetails(details);
+                            ACTIVITY.setState(state);
+
+                            if (!playerName.equals(lastPlayerName)) {
+                                updatePlayerHead();
+                                ACTIVITY.assets().setSmallText(playerName);
+                            }
+
+                            core.activityManager().updateActivity(ACTIVITY);
+
+                            lastDetails = details;
+                            lastState = state;
+                            lastPlayerName = playerName;
+                        }
+
+                        if (!sleep(UPDATE_INTERVAL_MS)) return;
                     }
-
-                    try {
-                        Thread.sleep(2000);
-                    } catch (InterruptedException ignored) { }
+                } catch (Exception e) {
+                    LOG.log(System.Logger.Level.WARNING,
+                            "Discord connection failed, retrying in " + RETRY_DELAY_MS / 1000 + " s", e);
+                    if (!sleep(RETRY_DELAY_MS)) return;
                 }
-            } catch (Exception e) {
-                e.printStackTrace();
             }
-        }, "Discord-RPC").start();
+        }, "Discord-RPC");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    /** @return false if the thread was interrupted and should stop */
+    private static boolean sleep(long millis) {
+        try {
+            Thread.sleep(millis);
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     private static void updatePlayerHead() {
-        if (minecraft.getGameProfile() == null) return;
-        String uuid = minecraft.getGameProfile().id().toString();
+        if (Minecraft.getInstance().getGameProfile() == null) return;
+        String uuid = Minecraft.getInstance().getGameProfile().id().toString();
         ACTIVITY.assets().setSmallImage(getPlayerHeadURL(uuid, "head", 3));
     }
 
