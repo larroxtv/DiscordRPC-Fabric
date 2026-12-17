@@ -16,7 +16,7 @@ public class RPC {
     private static final AtomicBoolean STARTED = new AtomicBoolean();
     private static volatile boolean running = true;
 
-    /** Your Discord application ID, from https://discord.com/developers/applications */
+    // TODO: replace 0L with your Discord application ID (https://discord.com/developers/applications)
     private static final long CLIENT_ID = 0L;
     private static final long UPDATE_INTERVAL_MS = 2000;
     private static final long RETRY_DELAY_MS = 10_000;
@@ -38,6 +38,10 @@ public class RPC {
     }
 
     public static void start() {
+        if (CLIENT_ID == 0L) {
+            LOG.log(System.Logger.Level.ERROR, "RPC.CLIENT_ID is not set. Put your Discord application ID in RPC.java.");
+            return;
+        }
         if (!STARTED.compareAndSet(false, true)) return;
         running = true;
 
